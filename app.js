@@ -1,0 +1,456 @@
+import { ICONS, COLOURS, UI } from './palette.js';
+import * as db from './store.js';
+
+const HOLD_MS = 450;
+const MOVE_PX = 10;
+const UNDO_MS = 8000;
+
+let state = db.load(localStorage);
+let view = { page: 'grid', folderId: null };
+let undo = null; // { state, label, timer }
+let press = null; // the finger or mouse button currently down on a tile or folder
+let swallowClick = false;
+let closeMenu = null;
+
+const bar = document.getElementById('bar');
+const main = document.getElementById('main');
+const overlay = document.getElementById('overlay');
+
+// --- DOM helpers ---
+
+function h(tag, props = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'style') Object.assign(el.style, v);
+    else if (k === 'value') el.value = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  el.append(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));
+  return el;
+}
+
+function icon(path, size = 22) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  for (const [k, v] of Object.entries({ viewBox: '0 0 24 24', width: size, height: size, 'aria-hidden': true })) svg.setAttribute(k, v);
+  const p = document.createElementNS(ns, 'path');
+  p.setAttribute('d', path);
+  svg.append(p);
+  return svg;
+}
+
+const round = (name, path, onclick, cls = '') =>
+  h('button', { class: `round ${cls}`, 'aria-label': name, type: 'button', onclick }, icon(path, 23));
+
+// --- State changes ---
+
+function clearUndo() {
+  clearTimeout(undo?.timer);
+  undo = null;
+}
+
+// Pass undoLabel for anything that loses information, so it can be taken back.
+function commit(next, undoLabel) {
+  try {
+    db.save(localStorage, next);
+  } catch {
+    alert('Couldn’t save: this device’s storage for the app is full or blocked.');
+    return;
+  }
+  const previous = state;
+  clearUndo();
+  state = next;
+  if (undoLabel) {
+    undo = { state: previous, label: undoLabel, timer: setTimeout(() => { undo = null; renderBar(); }, UNDO_MS) };
+  }
+  render();
+}
+
+function show(page, folderId = null) {
+  view = { page, folderId };
+  render();
+  scrollTo(0, 0);
+}
+
+// --- Screens ---
+
+const visible = () => state.items.filter((t) => !view.folderId || t.folderId === view.folderId);
+
+const tileFace = (t) => [
+  icon(ICONS[t.icon], 28),
+  h('span', {}, h('span', { class: 'name' }, t.title || 'New button'), h('span', { class: 'when' }, db.label(t.lastDone))),
+];
+const tileStyle = (t) => ({ background: COLOURS[t.colour].bg, color: COLOURS[t.colour].ink });
+
+function renderBar() {
+  const actions = h('div', { class: 'actions', role: 'status' });
+  if (undo) {
+    actions.append(h('button', { class: 'undo', type: 'button', onclick: () => commit(undo.state) },
+      icon(UI.undo, 20), h('span', {}, `Undo ${undo.label}`)));
+  }
+  if (view.page === 'library') actions.append(round('New folder', UI.fplus, () => folderSheet()));
+  bar.replaceChildren(...(view.page === 'grid' ? [round('Folders', UI.back, () => show('library'))] : []), actions);
+}
+
+function render() {
+  endPress();
+  closeMenu?.();
+  const focused = document.activeElement?.dataset?.id;
+  if (view.folderId && !state.folders.some((f) => f.id === view.folderId)) view = { page: 'library', folderId: null };
+  renderBar();
+  main.replaceChildren(...(view.page === 'grid' ? gridScreen() : libraryScreen()));
+  if (focused) main.querySelector(`[data-id="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+}
+
+function gridScreen() {
+  const items = visible();
+  const folder = state.folders.find((f) => f.id === view.folderId);
+  return [
+    h('h1', {}, folder?.name ?? 'All'),
+    items.length
+      ? h('div', { class: 'grid' }, items.map((t) => {
+          const el = h('button', { class: 'tile', type: 'button', 'data-id': t.id, style: tileStyle(t),
+            onclick: () => commit(db.patchItem(state, t.id, { lastDone: db.isoDay() }), t.title) }, tileFace(t));
+          holdable(el, () => itemMenu(t), true);
+          return el;
+        }))
+      : h('div', { class: 'empty' }, h('h2', {}, folder ? 'Nothing in this folder' : 'Nothing to track yet'),
+          h('p', {}, 'Tap plus to add something, then tap its button each time you do it.')),
+    h('button', { class: 'add', type: 'button', 'aria-label': 'New button', onclick: () => editSheet() }, icon(UI.plus, 30)),
+  ];
+}
+
+function libraryScreen() {
+  const row = (path, name, count, onclick, id) => h('button', { class: 'row', type: 'button', onclick, 'data-id': id },
+    icon(path, 25), h('span', { class: 'grow' }, name), count !== null && h('span', { class: 'count' }, count), count !== null && icon(UI.chev, 18));
+  return [
+    h('h1', {}, 'Library'),
+    h('div', { class: 'list' }, row(UI.all, 'All', state.items.length, () => show('grid'))),
+    ...(state.folders.length ? [
+      h('h2', { class: 'section' }, 'Folders'),
+      h('div', { class: 'list' }, state.folders.map((f) => {
+        const el = row(UI.folder, f.name, state.items.filter((t) => t.folderId === f.id).length, () => show('grid', f.id), f.id);
+        holdable(el, () => folderMenu(f), false);
+        return el;
+      })),
+    ] : []),
+    h('h2', { class: 'section' }, 'Backup'),
+    h('div', { class: 'list' }, row(UI.export, 'Export data', null, exportData), row(UI.import, 'Import data', null, importData)),
+    h('p', { class: 'hint' }, 'Your buttons are stored only on this device. Export a copy now and then to keep it safe.'),
+  ];
+}
+
+// --- Hold for the menu, keep holding and move to reorder ---
+
+function holdable(el, items, sortable) {
+  el.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || !e.isPrimary) return;
+    endPress();
+    press = { el, sortable, id: e.pointerId, x: e.clientX, y: e.clientY, held: false, drag: null };
+    press.timer = setTimeout(() => { press.held = true; swallowClick = true; openMenu(el, items()); }, HOLD_MS);
+  });
+  el.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    if (press?.held || closeMenu) return;
+    const touching = press; // Android fires this for a long press, before the finger lifts
+    if (touching) { clearTimeout(touching.timer); touching.held = true; swallowClick = true; }
+    openMenu(el, items());
+  });
+  el.addEventListener('click', (e) => {
+    if (!swallowClick) return;
+    swallowClick = false;
+    e.stopImmediatePropagation();
+  }, true);
+}
+
+function endPress() {
+  clearTimeout(press?.timer);
+  cancelAnimationFrame(press?.drag?.frame);
+  press = null;
+}
+
+document.addEventListener('pointermove', (e) => {
+  if (!press || e.pointerId !== press.id) return;
+  const moved = Math.hypot(e.clientX - press.x, e.clientY - press.y) > MOVE_PX;
+  if (!press.held) {
+    if (moved) endPress(); // a scroll, not a hold
+    return;
+  }
+  if (!press.sortable) return;
+  if (!press.drag && moved) startDrag();
+  if (press.drag) { press.drag.x = e.clientX; press.drag.y = e.clientY; moveDrag(); }
+});
+document.addEventListener('pointerup', (e) => {
+  if (!press || e.pointerId !== press.id) return;
+  const { drag, el } = press;
+  if (drag) {
+    const ids = drag.ids.slice();
+    ids.splice(drag.to, 0, ...ids.splice(drag.from, 1));
+    if (drag.to !== drag.from) commit(db.reorder(state, ids));
+    else render();
+  } else if (press.held) el.blur();
+  endPress();
+  setTimeout(() => { swallowClick = false; }, 300);
+});
+// A new press is never the leftover click.
+document.addEventListener('pointerdown', () => { swallowClick = false; }, true);
+// Lifting the finger after a hold can count as a tap on whatever has appeared under it.
+overlay.addEventListener('click', (e) => { if (swallowClick) { swallowClick = false; e.stopPropagation(); } }, true);
+document.addEventListener('pointercancel', (e) => {
+  if (!press || e.pointerId !== press.id) return;
+  if (press.drag) render();
+  endPress();
+});
+// Once a hold has started, the page must not scroll under the finger.
+document.addEventListener('touchmove', (e) => { if (press?.held && e.cancelable) e.preventDefault(); }, { passive: false });
+
+function startDrag() {
+  closeMenu?.();
+  const grid = press.el.parentElement;
+  const tiles = [...grid.children];
+  const slots = tiles.map((t) => ({ x: t.offsetLeft, y: t.offsetTop, w: t.offsetWidth, h: t.offsetHeight }));
+  const from = tiles.indexOf(press.el);
+  press.drag = { tiles, slots, from, to: from, ids: tiles.map((t) => t.dataset.id), x: press.x, y: press.y, startScroll: scrollY };
+  grid.classList.add('sorting');
+  press.el.classList.add('dragging');
+  autoScroll();
+}
+
+function moveDrag() {
+  const d = press.drag;
+  const dx = d.x - press.x;
+  const dy = d.y - press.y + scrollY - d.startScroll;
+  press.el.style.transform = `translate(${dx}px, ${dy}px) scale(1.04)`;
+  const cx = d.slots[d.from].x + dx;
+  const cy = d.slots[d.from].y + dy;
+  let best = Infinity;
+  d.slots.forEach((s, i) => {
+    const gap = Math.hypot(s.x - cx, s.y - cy);
+    if (gap < best) { best = gap; d.to = i; }
+  });
+  d.tiles.forEach((t, i) => {
+    if (i === d.from) return;
+    let slot = i;
+    if (i > d.from && i <= d.to) slot = i - 1;
+    if (i < d.from && i >= d.to) slot = i + 1;
+    t.style.transform = slot === i ? '' : `translate(${d.slots[slot].x - d.slots[i].x}px, ${d.slots[slot].y - d.slots[i].y}px)`;
+  });
+}
+
+function autoScroll() {
+  const d = press?.drag;
+  if (!d) return;
+  const edge = 90;
+  const speed = d.y < edge ? d.y - edge : d.y > innerHeight - edge ? d.y - (innerHeight - edge) : 0;
+  if (speed) {
+    const before = scrollY;
+    scrollBy(0, speed / 8);
+    if (scrollY !== before) moveDrag();
+  }
+  d.frame = requestAnimationFrame(autoScroll);
+}
+
+// --- Menus ---
+
+function openMenu(el, items) {
+  closeMenu?.();
+  const r = el.getBoundingClientRect();
+  const lifted = el.cloneNode(true);
+  lifted.removeAttribute('data-id');
+  lifted.setAttribute('aria-hidden', 'true');
+  lifted.tabIndex = -1;
+  lifted.classList.add('lifted');
+  Object.assign(lifted.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+  const height = items.length * 49;
+  const below = r.bottom + 10 + height < innerHeight - 8;
+  const menu = h('div', { class: 'menu', role: 'menu', style: {
+    left: `${Math.max(8, r.left + r.width / 2 < innerWidth / 2 ? r.left : r.right - 250)}px`,
+    top: `${below ? r.bottom + 10 : Math.max(8, r.top - 10 - height)}px`,
+  } }, items.map(([name, path, action, danger]) => h('button', { type: 'button', role: 'menuitem', class: danger && 'danger',
+    onclick: () => { closeMenu(); action(); } }, icon(path, 21), name)));
+  const keys = (e) => {
+    const all = [...menu.children];
+    const at = all.indexOf(document.activeElement);
+    if (e.key === 'Escape') { closeMenu(); el.focus(); }
+    else if (e.key === 'ArrowDown') all[(at + 1) % all.length].focus();
+    else if (e.key === 'ArrowUp') all[at <= 0 ? all.length - 1 : at - 1].focus();
+    else if (e.key === 'Tab') closeMenu();
+    else return;
+    e.preventDefault();
+  };
+  document.addEventListener('keydown', keys);
+  closeMenu = () => {
+    overlay.replaceChildren();
+    document.removeEventListener('keydown', keys);
+    closeMenu = null;
+  };
+  overlay.replaceChildren(h('div', { class: 'scrim', onclick: () => closeMenu?.(), oncontextmenu: (e) => e.preventDefault() }), lifted, menu);
+}
+
+const itemMenu = (t) => [
+  ['Edit', UI.pencil, () => editSheet(t)],
+  ['Set last done', UI.cal, () => dateSheet(t)],
+  ['Move', UI.folder, () => moveSheet(t)],
+  ['Duplicate', UI.copy, () => commit(db.duplicateItem(state, t.id))],
+  ['Delete', UI.bin, () => commit(db.removeItem(state, t.id), 'delete'), true],
+];
+const folderMenu = (f) => [
+  ['Rename', UI.pencil, () => folderSheet(f)],
+  ['Delete folder', UI.bin, () => commit(db.removeFolder(state, f.id), 'delete'), true],
+];
+
+// --- Sheets ---
+
+function sheet(title, content, { full = false, left, right } = {}) {
+  const close = () => dialog.close();
+  const x = round('Close', UI.x, close);
+  const dialog = h('dialog', { class: full && 'full', 'aria-label': title, onclose: () => dialog.remove(),
+    onclick: (e) => {
+      if (e.target !== dialog || full) return;
+      const r = dialog.getBoundingClientRect();
+      if (e.clientY < r.top || e.clientY > r.bottom || e.clientX < r.left || e.clientX > r.right) close();
+    } },
+    h('div', { class: 'head' }, full ? [x, h('h2', {}, title), right(close)] : [h('h2', {}, title), x]),
+    content(close));
+  document.body.append(dialog);
+  dialog.showModal();
+  return dialog;
+}
+
+const dateInput = (value, onchange) => h('input', { type: 'date', value, max: db.isoDay(), required: true, onchange });
+const clampDay = (v) => (v > db.isoDay() ? db.isoDay() : v);
+
+function editSheet(item) {
+  let d = item ?? { title: '', icon: 'Star', colour: 'Blue', folderId: view.folderId, lastDone: db.isoDay() };
+  const preview = h('div', { class: 'tile preview' });
+  const title = h('input', { type: 'text', value: d.title, placeholder: 'Water plants', maxlength: 80, enterkeyhint: 'done', autocomplete: 'off' });
+  const pickers = [];
+  const set = (change) => {
+    d = { ...d, ...change };
+    Object.assign(preview.style, tileStyle(d));
+    preview.replaceChildren(...tileFace(d));
+    pickers.forEach(([el, key, name]) => el.setAttribute('aria-pressed', d[key] === name));
+  };
+  const picker = (key, name, child) => {
+    const el = h('button', { type: 'button', 'aria-label': name, onclick: () => set({ [key]: name }) }, child);
+    pickers.push([el, key, name]);
+    return el;
+  };
+  const submit = (e) => {
+    e.preventDefault();
+    const name = d.title.trim();
+    if (!name) { title.focus(); return; }
+    const values = { title: name, icon: d.icon, colour: d.colour, folderId: d.folderId, lastDone: d.lastDone };
+    dialog.close();
+    commit(item ? db.patchItem(state, item.id, values) : db.addItem(state, values));
+    if (!item) main.querySelector('.tile:last-child')?.scrollIntoView({ block: 'center' });
+  };
+  title.addEventListener('input', () => set({ title: title.value }));
+  const folder = h('select', { onchange: (e) => set({ folderId: e.target.value || null }) },
+    h('option', { value: '' }, 'None'), state.folders.map((f) => h('option', { value: f.id }, f.name)));
+  folder.value = d.folderId ?? '';
+  const dialog = sheet(item ? 'Edit' : 'New button', () => h('form', { class: 'stack', id: 'edit', novalidate: true, onsubmit: submit },
+    preview,
+    h('div', { class: 'fields' },
+      h('label', {}, 'Title', title),
+      h('label', {}, 'Last done', dateInput(d.lastDone, (e) => { if (e.target.value) set({ lastDone: clampDay(e.target.value) }); else e.target.value = d.lastDone; })),
+      h('label', {}, 'Folder', folder)),
+    h('div', { class: 'swatches', role: 'group', 'aria-label': 'Colour' }, Object.keys(COLOURS).map((c) => picker('colour', c, h('span', { style: { background: COLOURS[c].bg } })))),
+    h('div', { class: 'icons', role: 'group', 'aria-label': 'Icon' }, Object.keys(ICONS).map((i) => picker('icon', i, icon(ICONS[i], 26)))),
+  ), { full: true, right: () => h('button', { class: 'round primary', type: 'submit', form: 'edit', 'aria-label': 'Save' }, icon(UI.check, 23)) });
+  set({});
+  if (!item) title.focus();
+}
+
+function dateSheet(t) {
+  const choose = (close, day) => { close(); commit(db.patchItem(state, t.id, { lastDone: day }), t.title); };
+  let day = t.lastDone;
+  sheet('When did you last do it?', (close) => h('div', { class: 'stack' },
+    h('button', { class: 'choice', type: 'button', onclick: () => choose(close, db.isoDay()) }, 'Today'),
+    h('button', { class: 'choice', type: 'button', onclick: () => choose(close, db.daysAgo(1)) }, 'Yesterday'),
+    h('label', { class: 'choice' }, 'Another day', dateInput(day, (e) => { if (e.target.value) day = clampDay(e.target.value); })),
+    h('button', { class: 'choice primary', type: 'button', onclick: () => choose(close, day) }, 'Set date')));
+}
+
+function moveSheet(t) {
+  const to = (close, folderId) => { close(); commit(db.patchItem(state, t.id, { folderId }), 'move'); };
+  sheet('Move to folder', (close) => h('div', { class: 'stack' },
+    [{ id: null, name: 'No folder' }, ...state.folders].map((f) => h('button', { class: 'choice', type: 'button', onclick: () => to(close, f.id) },
+      f.name, t.folderId === f.id && h('small', {}, 'Current'))),
+    h('button', { class: 'choice', type: 'button', onclick: () => { close(); folderSheet(null, t); } }, 'New folder…')));
+}
+
+function folderSheet(folder, moveItem) {
+  const name = h('input', { type: 'text', value: folder?.name ?? '', placeholder: 'Garden', maxlength: 60, enterkeyhint: 'done', autocomplete: 'off' });
+  sheet(folder ? 'Rename folder' : 'New folder', (close) => h('form', { class: 'stack', onsubmit: (e) => {
+    e.preventDefault();
+    const value = name.value.trim();
+    if (!value) { name.focus(); return; }
+    close();
+    let next = folder ? db.renameFolder(state, folder.id, value) : db.addFolder(state, value);
+    if (moveItem) next = db.patchItem(next, moveItem.id, { folderId: next.folders.at(-1).id });
+    commit(next);
+  } }, h('label', { class: 'choice' }, 'Name', name),
+  h('button', { class: 'choice primary', type: 'submit' }, folder ? 'Rename' : 'Add folder')));
+  name.focus();
+}
+
+// --- Backup ---
+
+async function exportData() {
+  const file = new File([db.exportText(state)], `time-since-${db.isoDay()}.json`, { type: 'application/json' });
+  // The share sheet is how an installed iOS app saves to Files or iCloud Drive.
+  if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file] });
+      return;
+    } catch (e) {
+      if (e.name === 'AbortError') return;
+    }
+  }
+  const url = URL.createObjectURL(file);
+  h('a', { href: url, download: file.name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+function importData() {
+  const input = h('input', { type: 'file', accept: '.json,application/json', onchange: async () => {
+    const file = input.files[0];
+    if (!file) return;
+    let next;
+    try {
+      next = db.importText(await file.text());
+    } catch (e) {
+      sheet('Couldn’t import', () => h('p', {}, e.message));
+      return;
+    }
+    const count = (n) => `${n} ${n === 1 ? 'button' : 'buttons'}`;
+    sheet('Replace everything?', (close) => h('div', { class: 'stack' },
+      h('p', {}, `The ${count(state.items.length)} on this device will be replaced by ${count(next.items.length)} from the backup.`),
+      h('button', { class: 'choice primary', type: 'button', onclick: () => { close(); commit(next, 'import'); } }, 'Replace')));
+  } });
+  input.click();
+}
+
+// --- Keeping up to date ---
+
+let shownDay = db.isoDay();
+function checkDay() {
+  if (db.isoDay() === shownDay || press) return;
+  shownDay = db.isoDay();
+  render();
+}
+setInterval(checkDay, 20000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkDay(); });
+addEventListener('storage', (e) => { // changed in another tab
+  if (e.key !== db.KEY && e.key !== null) return;
+  clearUndo();
+  state = db.load(localStorage);
+  render();
+});
+
+render();
+navigator.storage?.persist?.().catch(() => {});
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

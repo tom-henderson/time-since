@@ -1,0 +1,25 @@
+# Time Since
+
+How long since you last did it? A grid of buttons, each showing the days since you last tapped it.
+
+- **Tap** a button to reset it to today. Undo appears for 8 seconds.
+- **Hold** for the menu: edit, set last done, move, duplicate, delete.
+- **Hold and drag** to reorder.
+- **Back arrow** for folders and for exporting or importing your data.
+
+It is a plain web app with no build step and no dependencies. Data stays in the browser's local storage.
+
+## Run
+
+    npm start   # http://localhost:8000
+    npm test
+
+To install it on a phone, host the folder on any static HTTPS host, open it in Safari and choose Share › Add to Home Screen.
+Data in Safari and in the installed app are separate; use export and import to move it across.
+
+## Files
+
+- `store.js`: data model, dates, import and export. No DOM.
+- `app.js`: screens, gestures and menus.
+- `palette.js`: icons and colours.
+- `sw.js`: offline support. Add new files to its list.
