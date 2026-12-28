@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as db from '../store.js';
+import { ICONS, ICON_GROUPS } from '../icons.js';
 
 const at = (y, m, d, h = 12, min = 0) => new Date(y, m - 1, d, h, min);
 const item = (title, folderId = null) => ({ title, icon: 'Drop', colour: 'Green', folderId, lastDone: '2026-12-01' });
@@ -70,4 +71,13 @@ test('unreadable storage is set aside, not lost', () => {
   const m = memory({ [db.KEY]: '{broken' });
   assert.deepEqual(db.load(m), db.empty());
   assert.equal(m.data[`${db.KEY}:unreadable`], '{broken');
+});
+
+test('icons', () => {
+  const ids = ICON_GROUPS.flatMap(([, icons]) => Object.keys(icons));
+  assert.equal(new Set(ids).size, ids.length, 'an id is used twice');
+  for (const [id, path] of Object.entries(ICONS)) assert.match(path, /^M[MmLlHhVvCcSsQqTtAaZz\d\s.,-]+$/, id);
+  // Saved buttons use these, so they must always exist.
+  for (const id of ['Drop', 'Bed', 'Cup', 'Oven', 'Scissors', 'Phone', 'Car', 'Bell', 'Laptop', 'Filter', 'Bin', 'Heart',
+    'Bike', 'House', 'Leaf', 'Book', 'Dumbbell', 'Star']) assert.ok(ICONS[id], id);
 });

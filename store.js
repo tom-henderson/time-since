@@ -1,6 +1,7 @@
 // Data model and storage. No DOM in here, so it can be tested in Node and
 // later pointed at a backend.
-import { ICONS, COLOURS } from './palette.js';
+import { COLOURS } from './palette.js';
+import { ICONS } from './icons.js';
 
 export const KEY = 'time-since';
 export const VERSION = 1;

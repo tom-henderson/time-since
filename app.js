@@ -1,4 +1,5 @@
-import { ICONS, COLOURS, UI } from './palette.js';
+import { COLOURS, UI } from './palette.js';
+import { ICONS, ICON_GROUPS } from './icons.js';
 import * as db from './store.js';
 
 const HOLD_MS = 450;
@@ -333,9 +334,9 @@ function editSheet(item) {
     preview.replaceChildren(...tileFace(d));
     pickers.forEach(([el, key, name]) => el.setAttribute('aria-pressed', d[key] === name));
   };
-  const picker = (key, name, child) => {
-    const el = h('button', { type: 'button', 'aria-label': name, onclick: () => set({ [key]: name }) }, child);
-    pickers.push([el, key, name]);
+  const picker = (key, value, child, name = value) => {
+    const el = h('button', { type: 'button', 'aria-label': name, onclick: () => set({ [key]: value }) }, child);
+    pickers.push([el, key, value]);
     return el;
   };
   const submit = (e) => {
@@ -358,10 +359,38 @@ function editSheet(item) {
       h('label', {}, 'Last done', dateInput(d.lastDone, (e) => { if (e.target.value) set({ lastDone: clampDay(e.target.value) }); else e.target.value = d.lastDone; })),
       h('label', {}, 'Folder', folder)),
     h('div', { class: 'swatches', role: 'group', 'aria-label': 'Colour' }, Object.keys(COLOURS).map((c) => picker('colour', c, h('span', { style: { background: COLOURS[c].bg } })))),
-    h('div', { class: 'icons', role: 'group', 'aria-label': 'Icon' }, Object.keys(ICONS).map((i) => picker('icon', i, icon(ICONS[i], 26)))),
+    iconPicker((id, name, path) => picker('icon', id, icon(path, 26), name)),
   ), { full: true, right: () => h('button', { class: 'round primary', type: 'submit', form: 'edit', 'aria-label': 'Save' }, icon(UI.check, 23)) });
   set({});
   if (!item) title.focus();
+}
+
+// Every word typed must start a word in the icon's name, search words or group.
+function iconPicker(makeButton) {
+  const none = h('p', { class: 'hint', hidden: true }, 'No icons match.');
+  const groups = ICON_GROUPS.map(([group, icons]) => {
+    const buttons = Object.entries(icons).map(([id, [name, words, path]]) =>
+      ({ el: makeButton(id, name, path), text: ` ${name} ${words} ${group}`.toLowerCase().replaceAll('-', ' ') }));
+    return { buttons, el: h('section', { 'aria-label': group }, h('h3', {}, group), h('div', { class: 'icons' }, buttons.map((b) => b.el))) };
+  });
+  const search = h('input', { type: 'search', placeholder: 'Search icons', 'aria-label': 'Search icons', enterkeyhint: 'search', autocomplete: 'off',
+    onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); search.blur(); } },
+    oninput: () => {
+      const words = search.value.toLowerCase().replaceAll('-', ' ').split(/\s+/).filter(Boolean);
+      let any = false;
+      for (const g of groups) {
+        let shown = false;
+        for (const b of g.buttons) {
+          b.el.hidden = !words.every((w) => b.text.includes(` ${w}`));
+          shown ||= !b.el.hidden;
+        }
+        g.el.hidden = !shown;
+        any ||= shown;
+      }
+      none.hidden = any;
+    } });
+  return h('div', { class: 'iconpicker', role: 'group', 'aria-label': 'Icon' },
+    h('label', { class: 'search' }, icon(UI.search, 20), search), groups.map((g) => g.el), none);
 }
 
 function dateSheet(t) {

@@ -1,7 +1,7 @@
 // Opens instantly from the cache and refreshes it in the background, so a new
 // deploy shows up the next time the app is opened. No version number to bump.
 const CACHE = 'time-since-shell';
-const FILES = ['./', 'styles.css', 'app.js', 'store.js', 'palette.js', 'manifest.webmanifest',
+const FILES = ['./', 'styles.css', 'app.js', 'store.js', 'palette.js', 'icons.js', 'manifest.webmanifest',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {

@@ -21,5 +21,6 @@ Data in Safari and in the installed app are separate; use export and import to m
 
 - `store.js`: data model, dates, import and export. No DOM.
 - `app.js`: screens, gestures and menus.
-- `palette.js`: icons and colours.
+- `icons.js`: button icons, grouped and searchable. Mostly from Lucide; see `THIRD_PARTY.md`.
+- `palette.js`: colours, and the icons the app itself uses.
 - `sw.js`: offline support. Add new files to its list.
