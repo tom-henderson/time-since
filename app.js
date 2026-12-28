@@ -5,11 +5,13 @@ import * as db from './store.js';
 const HOLD_MS = 450;
 const MOVE_PX = 10;
 const UNDO_MS = 8000;
+const EDGE_PX = 30; // how close to the left edge a swipe to the Library must start
 
 let state = db.load(localStorage);
 let view = { page: 'grid', folderId: null };
 let undo = null; // { state, label, timer }
 let press = null; // the finger or mouse button currently down on a tile or folder
+let swipe = null; // a drag from the left edge that is, or may become, a swipe to the Library
 let swallowClick = false;
 let closeMenu = null;
 
@@ -85,18 +87,21 @@ const tileFace = (t) => [
 ];
 const tileStyle = (t) => ({ background: COLOURS[t.colour].bg, color: COLOURS[t.colour].ink });
 
+const newFolderButton = () => round('New folder', UI.fplus, () => folderSheet());
+
 function renderBar() {
   const actions = h('div', { class: 'actions', role: 'status' });
   if (undo) {
     actions.append(h('button', { class: 'undo', type: 'button', onclick: () => commit(undo.state) },
       icon(UI.undo, 20), h('span', {}, `Undo ${undo.label}`)));
   }
-  if (view.page === 'library') actions.append(round('New folder', UI.fplus, () => folderSheet()));
+  if (view.page === 'library') actions.append(newFolderButton());
   bar.replaceChildren(...(view.page === 'grid' ? [round('Folders', UI.back, () => show('library'))] : []), actions);
 }
 
 function render() {
   endPress();
+  endSwipe();
   closeMenu?.();
   const focused = document.activeElement?.dataset?.id;
   if (view.folderId && !state.folders.some((f) => f.id === view.folderId)) view = { page: 'library', folderId: null };
@@ -205,7 +210,7 @@ document.addEventListener('pointercancel', (e) => {
   endPress();
 });
 // Once a hold has started, the page must not scroll under the finger.
-document.addEventListener('touchmove', (e) => { if (press?.held && e.cancelable) e.preventDefault(); }, { passive: false });
+document.addEventListener('touchmove', (e) => { if ((press?.held || swipe?.panel) && e.cancelable) e.preventDefault(); }, { passive: false });
 
 function startDrag() {
   closeMenu?.();
@@ -252,6 +257,55 @@ function autoScroll() {
   }
   d.frame = requestAnimationFrame(autoScroll);
 }
+
+// --- Swipe from the left edge for the Library ---
+
+function endSwipe() {
+  clearTimeout(swipe?.timer);
+  swipe?.panel?.remove();
+  swipe = null;
+}
+
+const canSwipe = (e) => view.page === 'grid' && e.pointerType !== 'mouse' && e.isPrimary && e.clientX <= EDGE_PX
+  && !closeMenu && !document.querySelector('dialog[open]');
+
+document.addEventListener('pointerdown', (e) => {
+  if (swipe?.panel) return; // still sliding
+  swipe = canSwipe(e) ? { id: e.pointerId, x: e.clientX, y: e.clientY, panel: null } : null;
+}, true);
+
+document.addEventListener('pointermove', (e) => {
+  if (!swipe || swipe.done || e.pointerId !== swipe.id) return;
+  const dx = e.clientX - swipe.x;
+  const dy = e.clientY - swipe.y;
+  if (!swipe.panel) {
+    if (press?.held || Math.abs(dy) > MOVE_PX) { swipe = null; return; } // a hold or a scroll
+    if (dx < MOVE_PX) return;
+    endPress();
+    swallowClick = true;
+    swipe.panel = h('div', { class: 'peek', inert: true, 'aria-hidden': 'true' },
+      h('div', { class: 'bar' }, h('div', { class: 'actions' }, newFolderButton())), h('div', { class: 'main' }, libraryScreen()));
+    document.body.append(swipe.panel);
+  }
+  // Speed over the last few moves, so a quick flick counts even if it is short.
+  const speed = (e.clientX - (swipe.lastX ?? swipe.x)) / Math.max(1, e.timeStamp - (swipe.lastT ?? e.timeStamp - 16));
+  Object.assign(swipe, { speed: ((swipe.speed ?? speed) + speed) / 2, lastX: e.clientX, lastT: e.timeStamp });
+  swipe.panel.style.transform = `translateX(${Math.min(0, dx - innerWidth)}px)`;
+});
+
+function finishSwipe(e) {
+  if (!swipe || swipe.done || e.pointerId !== swipe.id) return;
+  if (!swipe.panel) { swipe = null; return; }
+  const dx = swipe.lastX - swipe.x;
+  const speed = e.timeStamp - swipe.lastT > 100 ? 0 : swipe.speed;
+  const open = e.type === 'pointerup' && speed > -0.2 && (dx > innerWidth * 0.35 || (speed > 0.4 && dx > 30));
+  swipe.done = true;
+  swipe.panel.classList.add('settling');
+  swipe.panel.style.transform = open ? 'none' : 'translateX(-100%)';
+  swipe.timer = setTimeout(() => { if (open) show('library'); else endSwipe(); }, 220);
+}
+document.addEventListener('pointerup', finishSwipe);
+document.addEventListener('pointercancel', finishSwipe);
 
 // --- Menus ---
 

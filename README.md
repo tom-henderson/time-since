@@ -5,7 +5,7 @@ How long since you last did it? A grid of buttons, each showing the days since y
 - **Tap** a button to reset it to today. Undo appears for 8 seconds.
 - **Hold** for the menu: edit, set last done, move, duplicate, delete.
 - **Hold and drag** to reorder.
-- **Back arrow** for folders and for exporting or importing your data.
+- **Back arrow**, or a swipe from the left edge, for folders and for exporting or importing your data.
 
 It is a plain web app with no build step and no dependencies. Data stays in the browser's local storage.
 
@@ -21,6 +21,6 @@ Data in Safari and in the installed app are separate; use export and import to m
 
 - `store.js`: data model, dates, import and export. No DOM.
 - `app.js`: screens, gestures and menus.
-- `icons.js`: button icons, grouped and searchable. Mostly from Lucide; see `THIRD_PARTY.md`.
+- `icons.js`: button icons, grouped and searchable. Mostly from Lucide and Tabler, some drawn for this app; see `THIRD_PARTY.md`.
 - `palette.js`: colours, and the icons the app itself uses.
 - `sw.js`: offline support. Add new files to its list.
