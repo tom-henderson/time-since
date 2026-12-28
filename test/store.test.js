@@ -81,3 +81,13 @@ test('icons', () => {
   for (const id of ['Drop', 'Bed', 'Cup', 'Oven', 'Scissors', 'Phone', 'Car', 'Bell', 'Laptop', 'Filter', 'Bin', 'Heart',
     'Bike', 'House', 'Leaf', 'Book', 'Dumbbell', 'Star']) assert.ok(ICONS[id], id);
 });
+
+test('folder icons', () => {
+  let s = db.addFolder(db.empty(), 'Garden', 'Leaf');
+  assert.equal(db.importText(db.exportText(s)).folders[0].icon, 'Leaf');
+  s = db.patchFolder(s, s.folders[0].id, { name: 'Yard', icon: 'Car' });
+  assert.deepEqual([s.folders[0].name, s.folders[0].icon], ['Yard', 'Car']);
+  // Folders saved before they had icons, and icons we don't know.
+  const old = db.normalise({ version: 1, items: [], folders: [{ id: 'a', name: 'A' }, { id: 'b', name: 'B', icon: 'nope' }] });
+  assert.deepEqual(old.folders.map((f) => f.icon), ['folder', 'folder']);
+});

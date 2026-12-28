@@ -5,6 +5,7 @@ import { ICONS } from './icons.js';
 
 export const KEY = 'time-since';
 export const VERSION = 1;
+export const FOLDER_ICON = 'folder';
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 export const newId = () =>
@@ -59,7 +60,7 @@ export function normalise(raw) {
   };
   const folders = raw.folders.map((f) => {
     if (typeof f?.name !== 'string' || !f.name.trim()) throw new Error('A folder in this backup has no name.');
-    return { id: id(f.id), name: f.name.trim() };
+    return { id: id(f.id), name: f.name.trim(), icon: Object.hasOwn(ICONS, f.icon) ? f.icon : FOLDER_ICON };
   });
   const folderIds = new Set(folders.map((f) => f.id));
   const items = raw.items.map((t) => {
@@ -131,11 +132,11 @@ export function reorder(s, ids) {
   return { ...s, items: s.items.map((t) => (wanted.has(t.id) ? byId.get(queue.shift()) : t)) };
 }
 
-export const addFolder = (s, name) => ({ ...s, folders: [...s.folders, { id: newId(), name }] });
+export const addFolder = (s, name, icon = FOLDER_ICON) => ({ ...s, folders: [...s.folders, { id: newId(), name, icon }] });
 
-export const renameFolder = (s, id, name) => ({
+export const patchFolder = (s, id, change) => ({
   ...s,
-  folders: s.folders.map((f) => (f.id === id ? { ...f, name } : f)),
+  folders: s.folders.map((f) => (f.id === id ? { ...f, ...change } : f)),
 });
 
 // Deleting a folder keeps its buttons; they just stop being in a folder.

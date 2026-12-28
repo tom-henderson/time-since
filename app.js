@@ -5,13 +5,14 @@ import * as db from './store.js';
 const HOLD_MS = 450;
 const MOVE_PX = 10;
 const UNDO_MS = 8000;
+const SLIDE_MS = 320;
 const EDGE_PX = 30; // how close to the left edge a swipe to the Library must start
 
 let state = db.load(localStorage);
 let view = { page: 'grid', folderId: null };
 let undo = null; // { state, label, timer }
 let press = null; // the finger or mouse button currently down on a tile or folder
-let swipe = null; // a drag from the left edge that is, or may become, a swipe to the Library
+let swipe = null; // the Library sliding in or out, or a drag from the left edge that may become that
 let swallowClick = false;
 let closeMenu = null;
 
@@ -47,6 +48,17 @@ function icon(path, size = 22) {
 const round = (name, path, onclick, cls = '') =>
   h('button', { class: `round ${cls}`, 'aria-label': name, type: 'button', onclick }, icon(path, 23));
 
+// Slides an element from one transform to another. Returns the timer that calls done.
+function slide(el, from, to, done, ms = SLIDE_MS) {
+  const time = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : ms;
+  el.style.transition = 'none';
+  if (from !== null) el.style.transform = from;
+  void el.offsetWidth; // start from here, not from wherever it was
+  el.style.transition = `transform ${time}ms cubic-bezier(.32, .72, 0, 1)`;
+  el.style.transform = to;
+  return setTimeout(done, time);
+}
+
 // --- State changes ---
 
 function clearUndo() {
@@ -79,25 +91,23 @@ function show(page, folderId = null) {
 
 // --- Screens ---
 
-const visible = () => state.items.filter((t) => !view.folderId || t.folderId === view.folderId);
-
 const tileFace = (t) => [
   icon(ICONS[t.icon], 28),
   h('span', {}, h('span', { class: 'name' }, t.title || 'New button'), h('span', { class: 'when' }, db.label(t.lastDone))),
 ];
 const tileStyle = (t) => ({ background: COLOURS[t.colour].bg, color: COLOURS[t.colour].ink });
 
-const newFolderButton = () => round('New folder', UI.fplus, () => folderSheet());
-
-function renderBar() {
+function barContent(page) {
   const actions = h('div', { class: 'actions', role: 'status' });
   if (undo) {
     actions.append(h('button', { class: 'undo', type: 'button', onclick: () => commit(undo.state) },
       icon(UI.undo, 20), h('span', {}, `Undo ${undo.label}`)));
   }
-  if (view.page === 'library') actions.append(newFolderButton());
-  bar.replaceChildren(...(view.page === 'grid' ? [round('Folders', UI.back, () => show('library'))] : []), actions);
+  if (page === 'library') actions.append(round('New folder', UI.fplus, () => folderSheet()));
+  return page === 'grid' ? [round('Folders', UI.back, openLibrary), actions] : [actions];
 }
+
+const renderBar = () => bar.replaceChildren(...barContent(view.page));
 
 function render() {
   endPress();
@@ -110,22 +120,31 @@ function render() {
   if (focused) main.querySelector(`[data-id="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
 }
 
+function tileGrid(items) {
+  return h('div', { class: 'grid' }, items.map((t) => {
+    const el = h('button', { class: 'tile', type: 'button', 'data-id': t.id, style: tileStyle(t),
+      onclick: () => commit(db.patchItem(state, t.id, { lastDone: db.isoDay() }), t.title) }, tileFace(t));
+    holdable(el, () => itemMenu(t), true);
+    return el;
+  }));
+}
+
 function gridScreen() {
-  const items = visible();
   const folder = state.folders.find((f) => f.id === view.folderId);
+  const inFolder = (id) => state.items.filter((t) => t.folderId === id);
+  const top = inFolder(folder?.id ?? null);
+  const groups = folder ? [] : state.folders;
   return [
     h('h1', {}, folder?.name ?? 'All'),
-    items.length
-      ? h('div', { class: 'grid' }, items.map((t) => {
-          const el = h('button', { class: 'tile', type: 'button', 'data-id': t.id, style: tileStyle(t),
-            onclick: () => commit(db.patchItem(state, t.id, { lastDone: db.isoDay() }), t.title) }, tileFace(t));
-          holdable(el, () => itemMenu(t), true);
-          return el;
-        }))
-      : h('div', { class: 'empty' }, h('h2', {}, folder ? 'Nothing in this folder' : 'Nothing to track yet'),
-          h('p', {}, 'Tap plus to add something, then tap its button each time you do it.')),
+    top.length > 0 && tileGrid(top),
+    !top.length && !groups.length && h('div', { class: 'empty' }, h('h2', {}, folder ? 'Nothing in this folder' : 'Nothing to track yet'),
+      h('p', {}, 'Tap plus to add something, then tap its button each time you do it.')),
+    ...groups.map((f) => h('section', { class: 'group', 'aria-label': f.name },
+      h('div', { class: 'grouphead' }, icon(ICONS[f.icon], 25), h('h2', {}, f.name),
+        h('button', { type: 'button', 'aria-label': `Add to ${f.name}`, onclick: () => editSheet(null, f.id) }, icon(UI.plus, 24))),
+      tileGrid(inFolder(f.id)))),
     h('button', { class: 'add', type: 'button', 'aria-label': 'New button', onclick: () => editSheet() }, icon(UI.plus, 30)),
-  ];
+  ].filter(Boolean);
 }
 
 function libraryScreen() {
@@ -133,11 +152,11 @@ function libraryScreen() {
     icon(path, 25), h('span', { class: 'grow' }, name), count !== null && h('span', { class: 'count' }, count), count !== null && icon(UI.chev, 18));
   return [
     h('h1', {}, 'Library'),
-    h('div', { class: 'list' }, row(UI.all, 'All', state.items.length, () => show('grid'))),
+    h('div', { class: 'list' }, row(UI.all, 'All', state.items.length, () => closeLibrary())),
     ...(state.folders.length ? [
       h('h2', { class: 'section' }, 'Folders'),
       h('div', { class: 'list' }, state.folders.map((f) => {
-        const el = row(UI.folder, f.name, state.items.filter((t) => t.folderId === f.id).length, () => show('grid', f.id), f.id);
+        const el = row(ICONS[f.icon], f.name, state.items.filter((t) => t.folderId === f.id).length, () => closeLibrary(f.id), f.id);
         holdable(el, () => folderMenu(f), false);
         return el;
       })),
@@ -258,7 +277,7 @@ function autoScroll() {
   d.frame = requestAnimationFrame(autoScroll);
 }
 
-// --- Swipe from the left edge for the Library ---
+// --- The Library slides in from the left, by button or by swiping from the edge ---
 
 function endSwipe() {
   clearTimeout(swipe?.timer);
@@ -266,11 +285,32 @@ function endSwipe() {
   swipe = null;
 }
 
+// A picture of the Library to slide about; the real one is drawn when it arrives.
+const libraryPanel = () => h('div', { class: 'peek', inert: true, 'aria-hidden': 'true' },
+  h('div', { class: 'bar' }, barContent('library')), h('div', { class: 'main' }, libraryScreen()));
+
+function openLibrary() {
+  if (swipe?.panel) return;
+  const panel = libraryPanel();
+  document.body.append(panel);
+  swipe = { panel, done: true, timer: slide(panel, 'translateX(-100%)', 'none', () => show('library')) };
+}
+
+function closeLibrary(folderId = null) {
+  const panel = libraryPanel();
+  const scrolled = scrollY;
+  show('grid', folderId);
+  document.body.append(panel);
+  panel.scrollTop = scrolled;
+  swipe = { panel, done: true, leaving: true, timer: slide(panel, 'none', 'translateX(-100%)', endSwipe) };
+}
+
 const canSwipe = (e) => view.page === 'grid' && e.pointerType !== 'mouse' && e.isPrimary && e.clientX <= EDGE_PX
   && !closeMenu && !document.querySelector('dialog[open]');
 
 document.addEventListener('pointerdown', (e) => {
-  if (swipe?.panel) return; // still sliding
+  if (swipe?.leaving) endSwipe(); // on its way out, so don't make anyone wait
+  if (swipe?.panel) return;
   swipe = canSwipe(e) ? { id: e.pointerId, x: e.clientX, y: e.clientY, panel: null } : null;
 }, true);
 
@@ -283,8 +323,7 @@ document.addEventListener('pointermove', (e) => {
     if (dx < MOVE_PX) return;
     endPress();
     swallowClick = true;
-    swipe.panel = h('div', { class: 'peek', inert: true, 'aria-hidden': 'true' },
-      h('div', { class: 'bar' }, h('div', { class: 'actions' }, newFolderButton())), h('div', { class: 'main' }, libraryScreen()));
+    swipe.panel = libraryPanel();
     document.body.append(swipe.panel);
   }
   // Speed over the last few moves, so a quick flick counts even if it is short.
@@ -300,9 +339,9 @@ function finishSwipe(e) {
   const speed = e.timeStamp - swipe.lastT > 100 ? 0 : swipe.speed;
   const open = e.type === 'pointerup' && speed > -0.2 && (dx > innerWidth * 0.35 || (speed > 0.4 && dx > 30));
   swipe.done = true;
-  swipe.panel.classList.add('settling');
-  swipe.panel.style.transform = open ? 'none' : 'translateX(-100%)';
-  swipe.timer = setTimeout(() => { if (open) show('library'); else endSwipe(); }, 220);
+  swipe.timer = open
+    ? slide(swipe.panel, null, 'none', () => show('library'), 220)
+    : slide(swipe.panel, null, 'translateX(-100%)', endSwipe, 220);
 }
 document.addEventListener('pointerup', finishSwipe);
 document.addEventListener('pointercancel', finishSwipe);
@@ -352,16 +391,27 @@ const itemMenu = (t) => [
   ['Delete', UI.bin, () => commit(db.removeItem(state, t.id), 'delete'), true],
 ];
 const folderMenu = (f) => [
-  ['Rename', UI.pencil, () => folderSheet(f)],
+  ['Edit', UI.pencil, () => folderSheet(f)],
   ['Delete folder', UI.bin, () => commit(db.removeFolder(state, f.id), 'delete'), true],
 ];
 
 // --- Sheets ---
 
-function sheet(title, content, { full = false, left, right } = {}) {
-  const close = () => dialog.close();
+// Slides up from the bottom. Closes by its buttons, Escape, a tap outside or a swipe down.
+function sheet(title, content, { full = false, right } = {}) {
+  let pulled = 0; // how far down a finger has dragged it
+  let closing = false;
+  const close = () => {
+    if (closing) return;
+    closing = true;
+    dialog.inert = true; // no second tap on Save on its way out
+    dialog.classList.add('closing');
+    const distance = innerHeight - dialog.getBoundingClientRect().top + pulled;
+    slide(dialog, null, `translateY(${distance}px)`, () => dialog.close());
+  };
   const x = round('Close', UI.x, close);
   const dialog = h('dialog', { class: full && 'full', 'aria-label': title, onclose: () => dialog.remove(),
+    oncancel: (e) => { if (e.target === dialog) { e.preventDefault(); close(); } },
     onclick: (e) => {
       if (e.target !== dialog || full) return;
       const r = dialog.getBoundingClientRect();
@@ -369,16 +419,57 @@ function sheet(title, content, { full = false, left, right } = {}) {
     } },
     h('div', { class: 'head' }, full ? [x, h('h2', {}, title), right(close)] : [h('h2', {}, title), x]),
     content(close));
+
+  let pull = null;
+  dialog.addEventListener('touchstart', (e) => {
+    const t = e.touches[0];
+    pull = e.touches.length === 1 && !closing
+      ? { x: t.clientX, y: t.clientY, head: !!e.target.closest('.head'), on: false, speed: 0, lastY: t.clientY, lastT: e.timeStamp } : null;
+  }, { passive: true });
+  dialog.addEventListener('touchmove', (e) => {
+    if (!pull) return;
+    const t = e.touches[0];
+    const dy = t.clientY - pull.y;
+    if (!pull.on) {
+      if (dy === 0 && t.clientX === pull.x) return;
+      // Only a downward drag, and only from the header or when there is nothing above to scroll to.
+      if (!e.cancelable || dy <= Math.abs(t.clientX - pull.x) || !(pull.head || dialog.scrollTop <= 0)) { pull = null; return; }
+      pull.on = true;
+      dialog.style.transition = 'none';
+      if (dialog.contains(document.activeElement)) document.activeElement.blur(); // put the keyboard away
+    }
+    e.preventDefault();
+    pull.speed = (pull.speed + (t.clientY - pull.lastY) / Math.max(1, e.timeStamp - pull.lastT)) / 2;
+    pull.lastY = t.clientY;
+    pull.lastT = e.timeStamp;
+    pulled = Math.max(0, dy);
+    dialog.style.transform = `translateY(${pulled}px)`;
+  }, { passive: false });
+  const release = (e) => {
+    if (!pull?.on) { pull = null; return; }
+    const speed = e.timeStamp - pull.lastT > 100 ? 0 : pull.speed;
+    pull = null;
+    if (e.type === 'touchend' && speed > -0.2 && (pulled > Math.min(200, dialog.offsetHeight * 0.3) || (speed > 0.5 && pulled > 30))) close();
+    else { pulled = 0; slide(dialog, null, 'none', () => {}, 220); }
+  };
+  dialog.addEventListener('touchend', release);
+  dialog.addEventListener('touchcancel', release);
+
   document.body.append(dialog);
   dialog.showModal();
-  return dialog;
+  slide(dialog, `translateY(${innerHeight - dialog.getBoundingClientRect().top}px)`, 'none', () => {});
+  return { dialog, close };
 }
+
+// On a touch screen the keyboard would fight the sheet sliding up, so wait to be tapped.
+const focusField = (input) => { if (!matchMedia('(pointer: coarse)').matches) input.focus(); };
+const saveButton = (form) => h('button', { class: 'round primary', type: 'submit', form, 'aria-label': 'Save' }, icon(UI.check, 23));
 
 const dateInput = (value, onchange) => h('input', { type: 'date', value, max: db.isoDay(), required: true, onchange });
 const clampDay = (v) => (v > db.isoDay() ? db.isoDay() : v);
 
-function editSheet(item) {
-  let d = item ?? { title: '', icon: 'Star', colour: 'Blue', folderId: view.folderId, lastDone: db.isoDay() };
+function editSheet(item, folderId = view.folderId) {
+  let d = item ?? { title: '', icon: 'Star', colour: 'Blue', folderId, lastDone: db.isoDay() };
   const preview = h('div', { class: 'tile preview' });
   const title = h('input', { type: 'text', value: d.title, placeholder: 'Water plants', maxlength: 80, enterkeyhint: 'done', autocomplete: 'off' });
   const pickers = [];
@@ -398,15 +489,15 @@ function editSheet(item) {
     const name = d.title.trim();
     if (!name) { title.focus(); return; }
     const values = { title: name, icon: d.icon, colour: d.colour, folderId: d.folderId, lastDone: d.lastDone };
-    dialog.close();
+    close();
     commit(item ? db.patchItem(state, item.id, values) : db.addItem(state, values));
-    if (!item) main.querySelector('.tile:last-child')?.scrollIntoView({ block: 'center' });
+    if (!item) main.querySelector(`[data-id="${CSS.escape(state.items.at(-1).id)}"]`)?.scrollIntoView({ block: 'center' });
   };
   title.addEventListener('input', () => set({ title: title.value }));
   const folder = h('select', { onchange: (e) => set({ folderId: e.target.value || null }) },
     h('option', { value: '' }, 'None'), state.folders.map((f) => h('option', { value: f.id }, f.name)));
   folder.value = d.folderId ?? '';
-  const dialog = sheet(item ? 'Edit' : 'New button', () => h('form', { class: 'stack', id: 'edit', novalidate: true, onsubmit: submit },
+  const { close } = sheet(item ? 'Edit' : 'New button', () => h('form', { class: 'stack', id: 'edit', novalidate: true, onsubmit: submit },
     preview,
     h('div', { class: 'fields' },
       h('label', {}, 'Title', title),
@@ -414,9 +505,9 @@ function editSheet(item) {
       h('label', {}, 'Folder', folder)),
     h('div', { class: 'swatches', role: 'group', 'aria-label': 'Colour' }, Object.keys(COLOURS).map((c) => picker('colour', c, h('span', { style: { background: COLOURS[c].bg } })))),
     iconPicker((id, name, path) => picker('icon', id, icon(path, 26), name)),
-  ), { full: true, right: () => h('button', { class: 'round primary', type: 'submit', form: 'edit', 'aria-label': 'Save' }, icon(UI.check, 23)) });
+  ), { full: true, right: () => saveButton('edit') });
   set({});
-  if (!item) title.focus();
+  if (!item) focusField(title);
 }
 
 // Every word typed must start a word in the icon's name, search words or group.
@@ -466,18 +557,34 @@ function moveSheet(t) {
 }
 
 function folderSheet(folder, moveItem) {
+  let chosen = folder?.icon ?? db.FOLDER_ICON;
+  const buttons = new Map();
+  const preview = h('div', { class: 'foldericon' });
+  const choose = (id) => {
+    chosen = id;
+    preview.replaceChildren(icon(ICONS[id], 64));
+    buttons.forEach((el, key) => el.setAttribute('aria-pressed', key === id));
+  };
   const name = h('input', { type: 'text', value: folder?.name ?? '', placeholder: 'Garden', maxlength: 60, enterkeyhint: 'done', autocomplete: 'off' });
-  sheet(folder ? 'Rename folder' : 'New folder', (close) => h('form', { class: 'stack', onsubmit: (e) => {
+  const submit = (e) => {
     e.preventDefault();
     const value = name.value.trim();
     if (!value) { name.focus(); return; }
     close();
-    let next = folder ? db.renameFolder(state, folder.id, value) : db.addFolder(state, value);
+    let next = folder ? db.patchFolder(state, folder.id, { name: value, icon: chosen }) : db.addFolder(state, value, chosen);
     if (moveItem) next = db.patchItem(next, moveItem.id, { folderId: next.folders.at(-1).id });
     commit(next);
-  } }, h('label', { class: 'choice' }, 'Name', name),
-  h('button', { class: 'choice primary', type: 'submit' }, folder ? 'Rename' : 'Add folder')));
-  name.focus();
+  };
+  const { close } = sheet(folder ? 'Edit folder' : 'New folder', () => h('form', { class: 'stack', id: 'folder', novalidate: true, onsubmit: submit },
+    preview,
+    h('div', { class: 'fields' }, h('label', {}, 'Name', name)),
+    iconPicker((id, label, path) => {
+      const el = h('button', { type: 'button', 'aria-label': label, onclick: () => choose(id) }, icon(path, 26));
+      buttons.set(id, el);
+      return el;
+    })), { full: true, right: () => saveButton('folder') });
+  choose(chosen);
+  if (!folder) focusField(name);
 }
 
 // --- Backup ---
