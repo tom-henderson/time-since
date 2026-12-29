@@ -120,6 +120,12 @@ option { background: var(--field); }
 input[type=text] { flex: 1; }
 input::placeholder { color: var(--muted); opacity: 1; }
 input::-webkit-date-and-time-value { text-align: right; }
+.date { position: relative; display: flex; align-items: center; }
+.date input { min-width: 130px; }
+.date .never { display: none; position: absolute; right: 0; padding-right: 26px; pointer-events: none; color: var(--muted); }
+.date input.unset:not(:focus) { color: transparent; }
+.date input.unset:not(:focus) + .never { display: block; }
+@supports (-webkit-touch-callout: none) { .date .never { padding-right: 2px; } } /* iOS has no calendar icon there */
 .swatches, .icons { display: grid; gap: 8px; justify-items: center; }
 .swatches, .iconpicker { background: var(--field); border-radius: 24px; padding: 14px; }
 /* Tall enough that searching doesn't make the sheet jump. */

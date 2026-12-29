@@ -465,11 +465,23 @@ function sheet(title, content, { full = false, right } = {}) {
 const focusField = (input) => { if (!matchMedia('(pointer: coarse)').matches) input.focus(); };
 const saveButton = (form) => h('button', { class: 'round primary', type: 'submit', form, 'aria-label': 'Save' }, icon(UI.check, 23));
 
-const dateInput = (value, onchange) => h('input', { type: 'date', value, max: db.isoDay(), required: true, onchange });
+const dateInput = (value, onchange) => h('input', { type: 'date', value, max: db.isoDay(), onchange });
+
+// A date that can be left empty, which reads as "Never". iOS shows nothing at all in an empty one.
+function optionalDate(value, onpick) {
+  const input = dateInput(value, () => {
+    const day = input.value ? clampDay(input.value) : null;
+    if (day) input.value = day;
+    input.classList.toggle('unset', !day);
+    onpick(day);
+  });
+  input.classList.toggle('unset', !value);
+  return h('span', { class: 'date' }, input, h('span', { class: 'never', 'aria-hidden': 'true' }, 'Never'));
+}
 const clampDay = (v) => (v > db.isoDay() ? db.isoDay() : v);
 
 function editSheet(item, folderId = view.folderId) {
-  let d = item ?? { title: '', icon: 'Star', colour: 'Blue', folderId, lastDone: db.isoDay() };
+  let d = item ?? { title: '', icon: 'Star', colour: 'Blue', folderId, lastDone: null };
   const preview = h('div', { class: 'tile preview' });
   const title = h('input', { type: 'text', value: d.title, placeholder: 'Water plants', maxlength: 80, enterkeyhint: 'done', autocomplete: 'off' });
   const pickers = [];
@@ -501,7 +513,7 @@ function editSheet(item, folderId = view.folderId) {
     preview,
     h('div', { class: 'fields' },
       h('label', {}, 'Title', title),
-      h('label', {}, 'Last done', dateInput(d.lastDone, (e) => { if (e.target.value) set({ lastDone: clampDay(e.target.value) }); else e.target.value = d.lastDone; })),
+      h('label', {}, 'Last done', optionalDate(d.lastDone, (lastDone) => set({ lastDone }))),
       h('label', {}, 'Folder', folder)),
     h('div', { class: 'swatches', role: 'group', 'aria-label': 'Colour' }, Object.keys(COLOURS).map((c) => picker('colour', c, h('span', { style: { background: COLOURS[c].bg } })))),
     iconPicker((id, name, path) => picker('icon', id, icon(path, 26), name)),
@@ -540,12 +552,13 @@ function iconPicker(makeButton) {
 
 function dateSheet(t) {
   const choose = (close, day) => { close(); commit(db.patchItem(state, t.id, { lastDone: day }), t.title); };
-  let day = t.lastDone;
+  let day = t.lastDone ?? db.isoDay();
   sheet('When did you last do it?', (close) => h('div', { class: 'stack' },
     h('button', { class: 'choice', type: 'button', onclick: () => choose(close, db.isoDay()) }, 'Today'),
     h('button', { class: 'choice', type: 'button', onclick: () => choose(close, db.daysAgo(1)) }, 'Yesterday'),
     h('label', { class: 'choice' }, 'Another day', dateInput(day, (e) => { if (e.target.value) day = clampDay(e.target.value); })),
-    h('button', { class: 'choice primary', type: 'button', onclick: () => choose(close, day) }, 'Set date')));
+    h('button', { class: 'choice primary', type: 'button', onclick: () => choose(close, day) }, 'Set date'),
+    h('button', { class: 'choice', type: 'button', onclick: () => choose(close, null) }, 'Never')));
 }
 
 function moveSheet(t) {

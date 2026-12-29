@@ -30,7 +30,9 @@ export function daysAgo(n, now = new Date()) {
   return isoDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() - n));
 }
 
+// A button that has never been done has a lastDone of null.
 export function label(iso, now = new Date()) {
+  if (iso === null) return 'Never';
   const n = daysSince(iso, now);
   if (n === 0) return 'Today';
   if (n === 1) return 'Yesterday';
@@ -65,7 +67,7 @@ export function normalise(raw) {
   const folderIds = new Set(folders.map((f) => f.id));
   const items = raw.items.map((t) => {
     if (typeof t?.title !== 'string' || !t.title.trim()) throw new Error('A button in this backup has no title.');
-    if (!validDay(t.lastDone)) throw new Error(`“${t.title}” has no valid date in this backup.`);
+    if (t.lastDone !== null && !validDay(t.lastDone)) throw new Error(`“${t.title}” has no valid date in this backup.`);
     return {
       id: id(t.id),
       title: t.title.trim(),

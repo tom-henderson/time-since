@@ -91,3 +91,10 @@ test('folder icons', () => {
   const old = db.normalise({ version: 1, items: [], folders: [{ id: 'a', name: 'A' }, { id: 'b', name: 'B', icon: 'nope' }] });
   assert.deepEqual(old.folders.map((f) => f.icon), ['folder', 'folder']);
 });
+
+test('never done', () => {
+  assert.equal(db.label(null), 'Never');
+  const s = db.addItem(db.empty(), { ...item('A'), lastDone: null });
+  assert.deepEqual(db.importText(db.exportText(s)), s);
+  assert.throws(() => db.importText('{"version":1,"folders":[],"items":[{"title":"A","lastDone":""}]}'));
+});
