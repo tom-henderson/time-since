@@ -47,6 +47,12 @@ const validDay = (s) => {
   return !isNaN(t) && t.toISOString().slice(0, 10) === s;
 };
 
+// Every day a button was done, oldest first, each day once. lastDone is always the newest.
+const withHistory = (t, days) => {
+  const history = [...new Set(days)].sort();
+  return { ...t, history, lastDone: history.at(-1) ?? null };
+};
+
 // Checks and tidies data from storage or an imported file. Throws if it isn't ours.
 export function normalise(raw) {
   if (!raw || typeof raw !== 'object' || !Array.isArray(raw.items) || !Array.isArray(raw.folders)) {
@@ -68,15 +74,17 @@ export function normalise(raw) {
   const items = raw.items.map((t) => {
     if (typeof t?.title !== 'string' || !t.title.trim()) throw new Error('A button in this backup has no title.');
     if (t.lastDone !== null && !validDay(t.lastDone)) throw new Error(`“${t.title}” has no valid date in this backup.`);
-    return {
+    // Data from before there was a history has only lastDone, which becomes the first entry.
+    const days = Array.isArray(t.history) ? t.history.filter(validDay) : [];
+    if (t.lastDone !== null) days.push(t.lastDone);
+    return withHistory({
       id: id(t.id),
       title: t.title.trim(),
       icon: Object.hasOwn(ICONS, t.icon) ? t.icon : 'Star',
       colour: Object.hasOwn(COLOURS, t.colour) ? t.colour : 'Blue',
       folderId: folderIds.has(t.folderId) ? t.folderId : null,
-      lastDone: t.lastDone,
       updatedAt: typeof t.updatedAt === 'string' ? t.updatedAt : new Date().toISOString(),
-    };
+    }, days);
   });
   return { version: VERSION, items, folders };
 }
@@ -116,7 +124,24 @@ export const patchItem = (s, id, change) => ({
   items: s.items.map((t) => (t.id === id ? stamp({ ...t, ...change }) : t)),
 });
 
-export const addItem = (s, item) => ({ ...s, items: [...s.items, stamp({ ...item, id: newId() })] });
+// Adds a day without touching the others.
+export const markDone = (s, id, day) => ({
+  ...s,
+  items: s.items.map((t) => (t.id === id ? stamp(withHistory(t, [...t.history, day])) : t)),
+});
+
+// Makes this the latest day. A later day than before is a new entry; an earlier
+// one is a correction, so whatever came after it goes. null means never done.
+export const setLastDone = (s, id, day) => ({
+  ...s,
+  items: s.items.map((t) => (t.id === id
+    ? stamp(withHistory(t, day === null ? [] : [...t.history.filter((d) => d < day), day])) : t)),
+});
+
+export const addItem = (s, item) => ({
+  ...s,
+  items: [...s.items, stamp(withHistory({ ...item, id: newId() }, item.history ?? (item.lastDone ? [item.lastDone] : [])))],
+});
 
 export const removeItem = (s, id) => ({ ...s, items: s.items.filter((t) => t.id !== id) });
 
@@ -146,4 +171,18 @@ export const removeFolder = (s, id) => ({
   ...s,
   folders: s.folders.filter((f) => f.id !== id),
   items: s.items.map((t) => (t.folderId === id ? stamp({ ...t, folderId: null }) : t)),
+});
+
+// The years to show in a history: from the first entry to now. At most a century,
+// in case of a mistyped year.
+export function historyYears(history, now = new Date()) {
+  const last = Math.max(now.getFullYear(), Number(history.at(-1)?.slice(0, 4) ?? 0));
+  const first = Math.max(Number(history[0]?.slice(0, 4) ?? last), last - 99);
+  return Array.from({ length: Math.min(last - first, 99) + 1 }, (_, i) => first + i);
+}
+
+// How a month sits on a calendar that starts on Monday. month is 1 to 12.
+export const monthShape = (year, month) => ({
+  blanks: (new Date(Date.UTC(year, month - 1, 1)).getUTCDay() + 6) % 7,
+  days: new Date(Date.UTC(year, month, 0)).getUTCDate(),
 });

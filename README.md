@@ -4,6 +4,7 @@ How long since you last did it? A grid of buttons, each showing the days since y
 
 - **Tap** a button to reset it to today. New buttons say "Never" until then. Undo appears for 8 seconds.
 - **Hold** for the menu: edit, set last done, move, duplicate, delete.
+- **History**, in the hold menu, shows every day it was done on a year calendar.
 - **Hold and drag** to reorder within a group. Buttons in a folder are grouped under its heading; the rest sit at the top.
 - **Back arrow**, or a swipe from the left edge, for folders and for exporting or importing your data.
 

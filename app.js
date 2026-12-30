@@ -123,7 +123,7 @@ function render() {
 function tileGrid(items) {
   return h('div', { class: 'grid' }, items.map((t) => {
     const el = h('button', { class: 'tile', type: 'button', 'data-id': t.id, style: tileStyle(t),
-      onclick: () => commit(db.patchItem(state, t.id, { lastDone: db.isoDay() }), t.title) }, tileFace(t));
+      onclick: () => commit(db.markDone(state, t.id, db.isoDay()), t.title) }, tileFace(t));
     holdable(el, () => itemMenu(t), true);
     return el;
   }));
@@ -386,6 +386,7 @@ function openMenu(el, items) {
 const itemMenu = (t) => [
   ['Edit', UI.pencil, () => editSheet(t)],
   ['Set last done', UI.cal, () => dateSheet(t)],
+  ['History', UI.history, () => historyPage(t)],
   ['Move', UI.folder, () => moveSheet(t)],
   ['Duplicate', UI.copy, () => commit(db.duplicateItem(state, t.id))],
   ['Delete', UI.bin, () => commit(db.removeItem(state, t.id), 'delete'), true],
@@ -397,16 +398,59 @@ const folderMenu = (f) => [
 
 // --- Sheets ---
 
+// Lets a finger drag a dialog down ('y') or to the right ('x'). Far or fast enough closes it; otherwise it springs back.
+function dragToClose(dialog, axis, canStart, close) {
+  let drag = null;
+  const move = axis === 'y' ? 'translateY' : 'translateX';
+  const along = (t) => (axis === 'y' ? t.clientY : t.clientX);
+  const across = (t) => (axis === 'y' ? t.clientX : t.clientY);
+  dialog.addEventListener('touchstart', (e) => {
+    const t = e.touches[0];
+    drag = e.touches.length === 1
+      ? { from: along(t), side: across(t), can: canStart(e), on: false, by: 0, speed: 0, last: along(t), lastT: e.timeStamp } : null;
+  }, { passive: true });
+  dialog.addEventListener('touchmove', (e) => {
+    if (!drag) return;
+    const t = e.touches[0];
+    const by = along(t) - drag.from;
+    const off = Math.abs(across(t) - drag.side);
+    if (!drag.on) {
+      if (by === 0 && off === 0) return;
+      if (!e.cancelable || by <= off || !drag.can) { drag = null; return; } // a scroll, or the wrong way
+      drag.on = true;
+      dialog.style.transition = 'none';
+      if (dialog.contains(document.activeElement)) document.activeElement.blur(); // put the keyboard away
+    }
+    e.preventDefault();
+    drag.speed = (drag.speed + (along(t) - drag.last) / Math.max(1, e.timeStamp - drag.lastT)) / 2;
+    drag.last = along(t);
+    drag.lastT = e.timeStamp;
+    drag.by = Math.max(0, by);
+    dialog.style.transform = `${move}(${drag.by}px)`;
+  }, { passive: false });
+  const release = (e) => {
+    const d = drag;
+    drag = null;
+    if (!d?.on) return;
+    const speed = e.timeStamp - d.lastT > 100 ? 0 : d.speed;
+    const size = axis === 'y' ? dialog.offsetHeight : dialog.offsetWidth;
+    if (e.type === 'touchend' && speed > -0.2 && (d.by > Math.min(200, size * 0.3) || (speed > 0.5 && d.by > 30))) close();
+    else slide(dialog, null, 'none', () => {}, 220);
+  };
+  dialog.addEventListener('touchend', release);
+  dialog.addEventListener('touchcancel', release);
+}
+
 // Slides up from the bottom. Closes by its buttons, Escape, a tap outside or a swipe down.
 function sheet(title, content, { full = false, right } = {}) {
-  let pulled = 0; // how far down a finger has dragged it
   let closing = false;
   const close = () => {
     if (closing) return;
     closing = true;
     dialog.inert = true; // no second tap on Save on its way out
     dialog.classList.add('closing');
-    const distance = innerHeight - dialog.getBoundingClientRect().top + pulled;
+    const dragged = new DOMMatrix(getComputedStyle(dialog).transform).m42;
+    const distance = innerHeight - dialog.getBoundingClientRect().top + dragged;
     slide(dialog, null, `translateY(${distance}px)`, () => dialog.close());
   };
   const x = round('Close', UI.x, close);
@@ -420,41 +464,7 @@ function sheet(title, content, { full = false, right } = {}) {
     h('div', { class: 'head' }, full ? [x, h('h2', {}, title), right(close)] : [h('h2', {}, title), x]),
     content(close));
 
-  let pull = null;
-  dialog.addEventListener('touchstart', (e) => {
-    const t = e.touches[0];
-    pull = e.touches.length === 1 && !closing
-      ? { x: t.clientX, y: t.clientY, head: !!e.target.closest('.head'), on: false, speed: 0, lastY: t.clientY, lastT: e.timeStamp } : null;
-  }, { passive: true });
-  dialog.addEventListener('touchmove', (e) => {
-    if (!pull) return;
-    const t = e.touches[0];
-    const dy = t.clientY - pull.y;
-    if (!pull.on) {
-      if (dy === 0 && t.clientX === pull.x) return;
-      // Only a downward drag, and only from the header or when there is nothing above to scroll to.
-      if (!e.cancelable || dy <= Math.abs(t.clientX - pull.x) || !(pull.head || dialog.scrollTop <= 0)) { pull = null; return; }
-      pull.on = true;
-      dialog.style.transition = 'none';
-      if (dialog.contains(document.activeElement)) document.activeElement.blur(); // put the keyboard away
-    }
-    e.preventDefault();
-    pull.speed = (pull.speed + (t.clientY - pull.lastY) / Math.max(1, e.timeStamp - pull.lastT)) / 2;
-    pull.lastY = t.clientY;
-    pull.lastT = e.timeStamp;
-    pulled = Math.max(0, dy);
-    dialog.style.transform = `translateY(${pulled}px)`;
-  }, { passive: false });
-  const release = (e) => {
-    if (!pull?.on) { pull = null; return; }
-    const speed = e.timeStamp - pull.lastT > 100 ? 0 : pull.speed;
-    pull = null;
-    if (e.type === 'touchend' && speed > -0.2 && (pulled > Math.min(200, dialog.offsetHeight * 0.3) || (speed > 0.5 && pulled > 30))) close();
-    else { pulled = 0; slide(dialog, null, 'none', () => {}, 220); }
-  };
-  dialog.addEventListener('touchend', release);
-  dialog.addEventListener('touchcancel', release);
-
+  dragToClose(dialog, 'y', (e) => !!e.target.closest('.head') || dialog.scrollTop <= 0, close);
   document.body.append(dialog);
   dialog.showModal();
   slide(dialog, `translateY(${innerHeight - dialog.getBoundingClientRect().top}px)`, 'none', () => {});
@@ -500,9 +510,13 @@ function editSheet(item, folderId = view.folderId) {
     e.preventDefault();
     const name = d.title.trim();
     if (!name) { title.focus(); return; }
-    const values = { title: name, icon: d.icon, colour: d.colour, folderId: d.folderId, lastDone: d.lastDone };
+    const values = { title: name, icon: d.icon, colour: d.colour, folderId: d.folderId };
     close();
-    commit(item ? db.patchItem(state, item.id, values) : db.addItem(state, values));
+    if (item) {
+      const moved = d.lastDone !== item.lastDone;
+      const next = db.patchItem(state, item.id, values);
+      commit(moved ? db.setLastDone(next, item.id, d.lastDone) : next, moved && name); // a new date can remove history
+    } else commit(db.addItem(state, { ...values, lastDone: d.lastDone }));
     if (!item) main.querySelector(`[data-id="${CSS.escape(state.items.at(-1).id)}"]`)?.scrollIntoView({ block: 'center' });
   };
   title.addEventListener('input', () => set({ title: title.value }));
@@ -551,7 +565,7 @@ function iconPicker(makeButton) {
 }
 
 function dateSheet(t) {
-  const choose = (close, day) => { close(); commit(db.patchItem(state, t.id, { lastDone: day }), t.title); };
+  const choose = (close, day) => { close(); commit(db.setLastDone(state, t.id, day), t.title); };
   let day = t.lastDone ?? db.isoDay();
   sheet('When did you last do it?', (close) => h('div', { class: 'stack' },
     h('button', { class: 'choice', type: 'button', onclick: () => choose(close, db.isoDay()) }, 'Today'),
@@ -598,6 +612,49 @@ function folderSheet(folder, moveItem) {
     })), { full: true, right: () => saveButton('folder') });
   choose(chosen);
   if (!folder) focusField(name);
+}
+
+// --- History: a year calendar with a circle on each day it was done ---
+
+function historyPage(t) {
+  let closing = false;
+  const close = () => {
+    if (closing) return;
+    closing = true;
+    page.inert = true;
+    page.classList.add('closing');
+    slide(page, null, `translateX(${innerWidth}px)`, () => page.close());
+  };
+  const done = new Set(t.history);
+  const today = db.isoDay();
+  const name = (year, month, style) => new Date(year, month - 1, 1).toLocaleDateString(undefined, { month: style });
+  const month = (year, m) => {
+    const prefix = `${year}-${String(m).padStart(2, '0')}-`;
+    const { blanks, days } = db.monthShape(year, m);
+    const hits = [];
+    const cells = Array.from({ length: days }, (_, i) => {
+      const day = prefix + String(i + 1).padStart(2, '0');
+      const hit = done.has(day);
+      if (hit) hits.push(i + 1);
+      return h('span', { class: [hit && 'done', day === today && 'today'].filter(Boolean).join(' ') || null }, i + 1);
+    });
+    if (blanks) cells[0].style.gridColumnStart = blanks + 1;
+    return h('section', { class: `month${today.startsWith(prefix) ? ' now' : ''}` },
+      h('h3', { 'aria-label': `${name(year, m, 'long')}: ${hits.length ? `done on ${hits.join(', ')}` : 'not done'}` }, name(year, m, 'short')),
+      h('div', { class: 'days', 'aria-hidden': 'true' }, cells));
+  };
+  const page = h('dialog', { class: 'page', 'aria-label': `History of ${t.title}`, onclose: () => page.remove(),
+    oncancel: (e) => { e.preventDefault(); close(); } },
+    h('div', { class: 'pagebar' }, round('Back', UI.back, close),
+      h('span', { class: 'badge', style: tileStyle(t), 'aria-hidden': 'true' }, icon(ICONS[t.icon], 25))),
+    db.historyYears(t.history).map((year) => h('section', { class: 'year' }, h('h2', {}, year),
+      h('div', { class: 'months' }, Array.from({ length: 12 }, (_, i) => month(year, i + 1))))));
+  page.style.setProperty('--done', COLOURS[t.colour].bg);
+  page.style.setProperty('--done-ink', COLOURS[t.colour].ink);
+  dragToClose(page, 'x', () => true, close);
+  document.body.append(page);
+  page.showModal();
+  slide(page, `translateX(${innerWidth}px)`, 'none', () => {});
 }
 
 // --- Backup ---

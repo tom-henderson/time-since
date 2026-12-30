@@ -20,6 +20,7 @@ export const COLOURS = {
 };
 
 export const UI = {
+  history: "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.740 2.740L3 8M3 3v5h5M12 7v5l4 2",
   search: "M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14ZM16 16l4.500 4.500",
   back: "M15 5l-7 7 7 7",
   plus: "M12 4v16M4 12h16",

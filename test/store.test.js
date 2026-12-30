@@ -98,3 +98,34 @@ test('never done', () => {
   assert.deepEqual(db.importText(db.exportText(s)), s);
   assert.throws(() => db.importText('{"version":1,"folders":[],"items":[{"title":"A","lastDone":""}]}'));
 });
+
+test('history', () => {
+  let s = db.addItem(db.empty(), { ...item('A'), lastDone: null });
+  const id = s.items[0].id;
+  const get = () => [s.items[0].history, s.items[0].lastDone];
+  assert.deepEqual(get(), [[], null]);
+  for (const d of ['2026-01-05', '2026-03-01', '2026-03-01']) s = db.markDone(s, id, d);
+  assert.deepEqual(get(), [['2026-01-05', '2026-03-01'], '2026-03-01']);
+  s = db.setLastDone(s, id, '2026-04-01'); // later: a new entry
+  assert.deepEqual(get()[0], ['2026-01-05', '2026-03-01', '2026-04-01']);
+  s = db.setLastDone(s, id, '2026-03-20'); // earlier: a correction
+  assert.deepEqual(get(), [['2026-01-05', '2026-03-01', '2026-03-20'], '2026-03-20']);
+  assert.deepEqual(db.importText(db.exportText(s)), s);
+  s = db.setLastDone(s, id, null);
+  assert.deepEqual(get(), [[], null]);
+});
+
+test('data from before history keeps its date as the first entry', () => {
+  const s = db.normalise({ version: 1, folders: [], items: [item('A'), { ...item('B'), lastDone: null }, { ...item('C'), history: ['2025-02-02', 'junk', 5] }] });
+  assert.deepEqual(s.items.map((t) => t.history), [['2026-12-01'], [], ['2025-02-02', '2026-12-01']]);
+});
+
+test('calendar', () => {
+  assert.deepEqual(db.historyYears(['2024-05-01', '2025-01-01'], at(2026, 1, 1)), [2024, 2025, 2026]);
+  assert.deepEqual(db.historyYears([], at(2026, 1, 1)), [2026]);
+  assert.equal(db.historyYears(['0002-01-01'], at(2026, 1, 1)).length, 100);
+  assert.deepEqual(db.monthShape(2026, 1), { blanks: 3, days: 31 }); // a Thursday
+  assert.deepEqual(db.monthShape(2026, 2), { blanks: 6, days: 28 });
+  assert.deepEqual(db.monthShape(2026, 6), { blanks: 0, days: 30 });
+  assert.equal(db.monthShape(2024, 2).days, 29);
+});
