@@ -124,7 +124,7 @@ function tileGrid(items) {
   return h('div', { class: 'grid' }, items.map((t) => {
     const el = h('button', { class: 'tile', type: 'button', 'data-id': t.id, style: tileStyle(t),
       onclick: () => commit(db.markDone(state, t.id, db.isoDay()), t.title) }, tileFace(t));
-    holdable(el, () => itemMenu(t), true);
+    holdable(el, () => itemMenu(t), db.reorder);
     return el;
   }));
 }
@@ -157,7 +157,7 @@ function libraryScreen() {
       h('h2', { class: 'section' }, 'Folders'),
       h('div', { class: 'list' }, state.folders.map((f) => {
         const el = row(ICONS[f.icon], f.name, state.items.filter((t) => t.folderId === f.id).length, () => closeLibrary(f.id), f.id);
-        holdable(el, () => folderMenu(f), false);
+        holdable(el, () => folderMenu(f), db.reorderFolders);
         return el;
       })),
     ] : []),
@@ -169,11 +169,12 @@ function libraryScreen() {
 
 // --- Hold for the menu, keep holding and move to reorder ---
 
-function holdable(el, items, sortable) {
+// reorder(state, ids) gives the state with el and its siblings in a new order.
+function holdable(el, items, reorder) {
   el.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 || !e.isPrimary) return;
     endPress();
-    press = { el, sortable, id: e.pointerId, x: e.clientX, y: e.clientY, held: false, drag: null };
+    press = { el, reorder, id: e.pointerId, x: e.clientX, y: e.clientY, held: false, drag: null };
     press.timer = setTimeout(() => { press.held = true; swallowClick = true; openMenu(el, items()); }, HOLD_MS);
   });
   el.addEventListener('contextmenu', (e) => {
@@ -203,17 +204,16 @@ document.addEventListener('pointermove', (e) => {
     if (moved) endPress(); // a scroll, not a hold
     return;
   }
-  if (!press.sortable) return;
   if (!press.drag && moved) startDrag();
   if (press.drag) { press.drag.x = e.clientX; press.drag.y = e.clientY; moveDrag(); }
 });
 document.addEventListener('pointerup', (e) => {
   if (!press || e.pointerId !== press.id) return;
-  const { drag, el } = press;
+  const { drag, el, reorder } = press;
   if (drag) {
     const ids = drag.ids.slice();
     ids.splice(drag.to, 0, ...ids.splice(drag.from, 1));
-    if (drag.to !== drag.from) commit(db.reorder(state, ids));
+    if (drag.to !== drag.from) commit(reorder(state, ids));
     else render();
   } else if (press.held) el.blur();
   endPress();
@@ -245,9 +245,10 @@ function startDrag() {
 
 function moveDrag() {
   const d = press.drag;
-  const dx = d.x - press.x;
+  const inList = press.el.classList.contains('row');
+  const dx = inList ? 0 : d.x - press.x; // a list only goes up and down
   const dy = d.y - press.y + scrollY - d.startScroll;
-  press.el.style.transform = `translate(${dx}px, ${dy}px) scale(1.04)`;
+  press.el.style.transform = `translate(${dx}px, ${dy}px) scale(${inList ? 1.02 : 1.04})`;
   const cx = d.slots[d.from].x + dx;
   const cy = d.slots[d.from].y + dy;
   let best = Infinity;

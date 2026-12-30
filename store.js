@@ -159,6 +159,11 @@ export function reorder(s, ids) {
   return { ...s, items: s.items.map((t) => (wanted.has(t.id) ? byId.get(queue.shift()) : t)) };
 }
 
+export function reorderFolders(s, ids) {
+  const at = (f) => ids.indexOf(f.id);
+  return { ...s, folders: [...s.folders].sort((a, b) => at(a) - at(b)) };
+}
+
 export const addFolder = (s, name, icon = FOLDER_ICON) => ({ ...s, folders: [...s.folders, { id: newId(), name, icon }] });
 
 export const patchFolder = (s, id, change) => ({

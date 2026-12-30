@@ -129,3 +129,11 @@ test('calendar', () => {
   assert.deepEqual(db.monthShape(2026, 6), { blanks: 0, days: 30 });
   assert.equal(db.monthShape(2024, 2).days, 29);
 });
+
+test('reorder folders', () => {
+  let s = ['A', 'B', 'C'].reduce((x, n) => db.addFolder(x, n), build('X'));
+  const [a, b, c] = s.folders.map((f) => f.id);
+  const next = db.reorderFolders(s, [c, a, b]);
+  assert.deepEqual(next.folders.map((f) => f.name), ['C', 'A', 'B']);
+  assert.deepEqual(next.items, s.items);
+});
